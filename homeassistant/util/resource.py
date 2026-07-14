@@ -2,8 +2,11 @@
 
 import logging
 import os
-import resource
+import sys
 from typing import Final
+
+if sys.platform != "win32":
+    import resource
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -13,6 +16,8 @@ DEFAULT_SOFT_FILE_LIMIT: Final = 2048
 
 def set_open_file_descriptor_limit() -> None:
     """Set the maximum open file descriptor soft limit."""
+    if sys.platform == "win32":
+        return
     try:
         # Check environment variable first, then use default
         soft_limit = int(os.environ.get("SOFT_FILE_LIMIT", DEFAULT_SOFT_FILE_LIMIT))

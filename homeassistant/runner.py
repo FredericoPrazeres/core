@@ -6,7 +6,6 @@ from contextlib import contextmanager
 import dataclasses
 from datetime import datetime
 import errno
-import fcntl
 from io import TextIOWrapper
 import json
 import logging
@@ -14,6 +13,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+
+if sys.platform != "win32":
+    import fcntl
 import threading
 import time
 from time import monotonic
@@ -134,7 +136,8 @@ def ensure_single_execution(config_dir: str) -> Generator[SingleExecutionLock]:
         # Try to acquire an exclusive, non-blocking lock
         # This will raise BlockingIOError if lock is already held
         try:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if sys.platform != "win32":
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # type: ignore[possibly-undefined]
         except BlockingIOError:
             # Another instance is already running
             _report_existing_instance(lock_file_path, config_dir)
@@ -188,7 +191,29 @@ class HassEventLoopPolicy(asyncio.DefaultEventLoopPolicy):  # type: ignore[name-
 
     def new_event_loop(self) -> asyncio.AbstractEventLoop:
         """Get the event loop."""
-        loop: asyncio.AbstractEventLoop = super().new_event_loop()
+        if sys.platform == "win32":
+            import socket as _socket
+
+            # On Windows, ProactorEventLoop.__init__ calls socket.socketpair()
+            # to create an internal self-pipe. If pytest-socket has patched
+            # socket.socket with its GuardedSocket(s), this raises an error.
+            # Temporarily restore the real socket class (unwrapping all nested
+            # GuardedSocket layers) for loop construction, then restore the patch.
+            _saved_socket = _socket.socket
+            _real_socket = _saved_socket
+            while getattr(_real_socket, "__name__", "") == "GuardedSocket":
+                bases = getattr(_real_socket, "__bases__", ())
+                if not bases:
+                    break
+                _real_socket = bases[0]
+            if _real_socket is not _saved_socket:
+                _socket.socket = _real_socket
+            try:
+                loop: asyncio.AbstractEventLoop = super().new_event_loop()
+            finally:
+                _socket.socket = _saved_socket
+        else:
+            loop = super().new_event_loop()
         loop.set_exception_handler(_async_loop_exception_handler)
         if self.debug:
             loop.set_debug(True)
