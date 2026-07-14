@@ -16,6 +16,7 @@ import sys
 
 if sys.platform != "win32":
     import fcntl
+import socket
 import threading
 import time
 from time import monotonic
@@ -192,14 +193,12 @@ class HassEventLoopPolicy(asyncio.DefaultEventLoopPolicy):  # type: ignore[name-
     def new_event_loop(self) -> asyncio.AbstractEventLoop:
         """Get the event loop."""
         if sys.platform == "win32":
-            import socket as _socket
-
             # On Windows, ProactorEventLoop.__init__ calls socket.socketpair()
             # to create an internal self-pipe. If pytest-socket has patched
             # socket.socket with its GuardedSocket(s), this raises an error.
             # Temporarily restore the real socket class (unwrapping all nested
             # GuardedSocket layers) for loop construction, then restore the patch.
-            _saved_socket = _socket.socket
+            _saved_socket = socket.socket
             _real_socket = _saved_socket
             while getattr(_real_socket, "__name__", "") == "GuardedSocket":
                 bases = getattr(_real_socket, "__bases__", ())
@@ -207,11 +206,11 @@ class HassEventLoopPolicy(asyncio.DefaultEventLoopPolicy):  # type: ignore[name-
                     break
                 _real_socket = bases[0]
             if _real_socket is not _saved_socket:
-                _socket.socket = _real_socket
+                socket.socket = _real_socket
             try:
                 loop: asyncio.AbstractEventLoop = super().new_event_loop()
             finally:
-                _socket.socket = _saved_socket
+                socket.socket = _saved_socket
         else:
             loop = super().new_event_loop()
         loop.set_exception_handler(_async_loop_exception_handler)
